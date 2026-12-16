@@ -229,6 +229,7 @@
             const text = document.createElement('span');
             text.textContent = todo.text;
             label.append(checkbox, text);
+            // testing accessibility: https://www.w3.org/WAI/test-evaluate/preliminary/
 
             // UPDATE  ->  PUT /api/todos/<id>
             checkbox.addEventListener('change', async () => {

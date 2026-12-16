@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>To-Do List</title>
+    <style>
+        :root {
+            font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            color: #20231f;
+            background: #f5f6f2;
+            font-synthesis: none;
+            text-rendering: optimizeLegibility;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        * { box-sizing: border-box; }
+
+        body {
+            min-height: 100vh;
+            margin: 0;
+            padding: 64px 20px;
+            display: grid;
+            place-items: start center;
+        }
+
+        main {
+            width: min(100%, 560px);
+            padding: 40px;
+            border: 1px solid #e8eae4;
+            border-radius: 20px;
+            background: #fff;
+            box-shadow: 0 16px 48px rgb(34 42 28 / 6%);
+        }
+
+        h1 {
+            margin: 0;
+            font-size: clamp(1.8rem, 5vw, 2.25rem);
+            letter-spacing: -0.055em;
+            line-height: 1.15;
+        }
+
+        .subtitle {
+            margin: 10px 0 30px;
+            color: #777d73;
+            font-size: 0.96rem;
+            line-height: 1.5;
+        }
+
+        #status {
+            margin: -16px 0 22px;
+            font-size: 0.85rem;
+            color: #536b43;
+        }
+
+        #status.error { color: #8a392c; }
+
+        #todo-form { display: flex; gap: 10px; }
+
+        #todo-input {
+            min-width: 0;
+            flex: 1;
+            padding: 13px 15px;
+            border: 1px solid #e2e5dd;
+            border-radius: 10px;
+            outline: none;
+            background: #fbfcfa;
+            color: inherit;
+            font: inherit;
+            transition: border-color 160ms ease, box-shadow 160ms ease;
+        }
+
+        #todo-input::placeholder { color: #a0a59c; }
+
+        #todo-input:focus {
+            border-color: #667b55;
+            box-shadow: 0 0 0 3px rgb(102 123 85 / 14%);
+        }
+
+        button {
+            padding: 0 18px;
+            border: 0;
+            border-radius: 10px;
+            background: #35452d;
+            color: #fff;
+            font: inherit;
+            font-size: 0.92rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 160ms ease, transform 160ms ease;
+        }
+
+        button:hover { background: #273721; }
+        button:active { transform: translateY(1px); }
+        button:focus-visible { outline: 3px solid #aebc9f; outline-offset: 3px; }
+
+        #todo-list {
+            display: grid;
+            gap: 10px;
+            margin: 24px 0 0;
+            padding: 0;
+            list-style: none;
+        }
+
+        #todo-list:empty { display: none; }
+
+        .todo-item {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 13px 14px;
+            border: 1px solid #e8eae4;
+            border-radius: 10px;
+            background: #fbfcfa;
+        }
+
+        .todo-item label {
+            display: flex;
+            min-width: 0;
+            flex: 1;
+            align-items: center;
+            gap: 10px;
+            overflow-wrap: anywhere;
+            cursor: pointer;
+        }
+
+        .todo-item input { accent-color: #536b43; }
+
+        .todo-item input:checked + span {
+            color: #858b80;
+            text-decoration: line-through;
+        }
+
+        .delete-task {
+            padding: 6px 9px;
+            background: transparent;
+            color: #777d73;
+            font-size: 0.85rem;
+        }
+
+        .delete-task:hover { background: #f1e9e6; color: #8a392c; }
+
+        #empty-state {
+            margin: 22px 0 0;
+            padding: 19px;
+            border: 1px dashed #dfe3d9;
+            border-radius: 12px;
+            color: #858b80;
+            font-size: 0.9rem;
+            text-align: center;
+        }
+
+        @media (max-width: 520px) {
+            body { padding: 28px 14px; }
+            main { padding: 28px 22px; border-radius: 16px; }
+            #todo-form { flex-direction: column; }
+            button { min-height: 46px; }
+        }
+    </style>
+</head>
+<body>
+    <main>
+        <h1>My To-Do List</h1>
+        <p class="subtitle">Keep track of what you need to get done.</p>
+        <p id="status">Connecting to server...</p>
+        <form id="todo-form">
+            <label for="todo-input" hidden>New task</label>
+            <input id="todo-input" type="text" placeholder="Add a task..." autocomplete="off" required>
+            <button type="submit">Add task</button>
+        </form>
+        <ul id="todo-list" aria-label="Tasks"></ul>
+        <p id="empty-state">No tasks yet. Add one to get started!</p>
+    </main>
+    <script>
+        // ==================================================
+        //  FRONT-END: talks to the Flask back-end (server.py)
+        //  The SERVER keeps the tasks. This page only shows them.
+        // ==================================================
+        const API_URL = 'http://127.0.0.1:5001/api/todos';
+
+        const form = document.querySelector('#todo-form');
+        const input = document.querySelector('#todo-input');
+        const list = document.querySelector('#todo-list');
+        const emptyState = document.querySelector('#empty-state');
+        const statusText = document.querySelector('#status');
+
+        // Show a message under the title (green = OK, red = problem)
+        function showStatus(message, isError = false) {
+            statusText.textContent = message;
+            statusText.classList.toggle('error', isError);
+        }
+
+        function updateEmptyState() {
+            emptyState.hidden = list.children.length > 0;
+        }
+
+        // One helper that every request goes through.
+        // It sends the request, reads the JSON answer, and handles errors.
+        async function callApi(url, method = 'GET', data = null) {
+            const options = { method: method, headers: {} };
+            if (data !== null) {
+                options.headers['Content-Type'] = 'application/json';
+                options.body = JSON.stringify(data);
+            }
+
+            let response;
+            try {
+                response = await fetch(url, options);
+            } catch (error) {
+                throw new Error('Cannot reach the server. Is server.py running?');
+            }
+
+            const result = await response.json();
+            if (!response.ok) {
+                throw new Error(result.error || 'Something went wrong');
+            }
+            return result;
+        }
+
+        // Draw ONE task (that came from the server) on the page
+        function showTask(todo) {
+            const item = document.createElement('li');
+            item.className = 'todo-item';
+
+            const label = document.createElement('label');
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.checked = todo.done;
+            const text = document.createElement('span');
+            text.textContent = todo.text;
+            label.append(checkbox, text);
+
+            // UPDATE  ->  PUT /api/todos/<id>
+            checkbox.addEventListener('change', async () => {
+                try {
+                    const updated = await callApi(`${API_URL}/${todo.id}`, 'PUT', { done: checkbox.checked });
+                    checkbox.checked = updated.done;          // use the server's answer
+                    showStatus('Saved on the server.');
+                } catch (error) {
+                    checkbox.checked = !checkbox.checked;     // undo the click
+                    showStatus(error.message, true);
+                }
+            });
+
+            const deleteButton = document.createElement('button');
+            deleteButton.type = 'button';
+            deleteButton.className = 'delete-task';
+            deleteButton.textContent = 'Delete';
+            deleteButton.setAttribute('aria-label', `Delete task: ${todo.text}`);
+
+            // DELETE  ->  DELETE /api/todos/<id>
+            deleteButton.addEventListener('click', async () => {
+                try {
+                    await callApi(`${API_URL}/${todo.id}`, 'DELETE');
+                    item.remove();                            // remove only after the server agrees
+                    updateEmptyState();
+                    showStatus('Deleted on the server.');
+                } catch (error) {
+                    showStatus(error.message, true);
+                }
+            });
+
+            item.append(label, deleteButton);
+            list.append(item);
+            updateEmptyState();
+        }
+
+        // READ  ->  GET /api/todos   (runs when the page opens)
+        async function loadTasks() {
+            try {
+                const todos = await callApi(API_URL);
+                list.innerHTML = '';
+                todos.forEach(showTask);
+                updateEmptyState();
+                showStatus(`Connected to server - ${todos.length} task(s) loaded.`);
+            } catch (error) {
+                showStatus(error.message, true);
+            }
+        }
+
+        // CREATE  ->  POST /api/todos
+        form.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const taskText = input.value.trim();
+            if (!taskText) {
+                input.focus();
+                return;
+            }
+
+            try {
+                const newTodo = await callApi(API_URL, 'POST', { text: taskText });
+                showTask(newTodo);                            // server sends back the saved task (with its id)
+                input.value = '';
+                showStatus('Added on the server.');
+            } catch (error) {
+                showStatus(error.message, true);
+            }
+            input.focus();
+        });
+
+        loadTasks();
+    </script>
+</body>
+</html>
